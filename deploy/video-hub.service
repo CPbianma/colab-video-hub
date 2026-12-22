@@ -1,0 +1,39 @@
+[Unit]
+Description=Colab Video Hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=video-hub
+Group=video-hub
+StateDirectory=video-hub
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/video-hub
+EnvironmentFile=/etc/video-hub/hub.env
+Environment=GOMEMLIMIT=40MiB GOMAXPROCS=2
+ExecStart=/usr/local/bin/video-hub
+Restart=always
+RestartSec=4
+TimeoutStopSec=20
+MemoryHigh=64M
+MemoryMax=128M
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=yes
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/video-hub
+
+[Install]
+WantedBy=multi-user.target

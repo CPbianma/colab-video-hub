@@ -1,0 +1,67 @@
+name: Test and release
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Validate Hub
+        working-directory: hub
+        run: |
+          go vet ./...
+          go test -race -v ./...
+      - name: Validate Worker, templates and deployment
+        run: |
+          python -m pip install -r worker/requirements.txt nbformat playwright
+          python -m unittest discover -s worker/tests -v
+          python -c "import nbformat; nbformat.validate(nbformat.read('colab/colab_video_worker.ipynb', 4))"
+          node --check hub/internal/web/static/studio.js
+          bash -n deploy/deploy-tokyo.sh
+      - name: Build static Linux binary
+        working-directory: hub
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/video-hub-linux-amd64 ./cmd/video-hub
+          cd dist
+          file video-hub-linux-amd64 | grep 'statically linked'
+          sha256sum video-hub-linux-amd64 > SHA256SUMS
+      - name: Test studio and API snippets against the built Hub
+        run: |
+          export TEST_HUB_BINARY="$PWD/hub/dist/video-hub-linux-amd64"
+          export TEST_CHROME="$(command -v google-chrome)"
+          python tools/test_studio.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-hub-linux-amd64
+          path: hub/dist/
+          if-no-files-found: error
+  release:
+    needs: test-build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: video-hub-linux-amd64
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*

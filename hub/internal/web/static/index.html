@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#151614" />
+    <title>Colab Video Hub · 制片台</title>
+    <link rel="stylesheet" href="/studio.css" />
+    <script type="module" src="/studio.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="mark" viewBox="0 0 32 32">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="m2 8 12-6v8l-12 6zm0 11 12-6v8L2 27zm15-17 14 14-14 14z"
+        />
+      </symbol>
+      <symbol id="code" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" /></symbol>
+      <symbol id="exit" viewBox="0 0 24 24"><path d="M10 3H4v18h6m-1-9h13m-5-5 5 5-5 5" /></symbol>
+      <symbol id="photo" viewBox="0 0 24 24">
+        <rect x="2" y="3" width="20" height="18" rx="3" />
+        <circle cx="8" cy="9" r="2" />
+        <path d="m3 18 5-4 4 3 4-6 6 7" />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z" /></symbol>
+      <symbol id="cpu" viewBox="0 0 24 24">
+        <rect x="5" y="5" width="14" height="14" rx="2" />
+        <rect x="9" y="9" width="6" height="6" />
+        <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap line">
+        <div class="brand">
+          <svg><use href="#mark" /></svg>Colab Video Hub
+        </div>
+        <span id="live"><i></i>正在连接</span><span class="spacer"></span>
+        <button id="api">
+          <svg><use href="#code" /></svg>API 示例
+        </button>
+        <button id="logout" aria-label="退出登录">
+          <svg><use href="#exit" /></svg><span>退出</span>
+        </button>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="pool" aria-label="算力池"></section>
+      <div class="workspace">
+        <form id="create" class="panel">
+          <div class="line head">
+            <h1>新建镜头</h1>
+            <span class="spacer"></span><span class="mono kicker">COMPOSE / 01</span>
+          </div>
+          <label>生成模型<select id="model"></select></label>
+          <div id="spec" class="line"></div>
+          <div id="standard">
+            <label
+              >画面描述<textarea
+                id="prompt"
+                rows="4"
+                maxlength="4000"
+                placeholder="描述主体、动作与镜头运动…"
+                required
+              ></textarea>
+            </label>
+            <details id="neg">
+              <summary>反向提示词</summary>
+              <textarea
+                aria-label="反向提示词"
+                id="negative"
+                rows="2"
+                placeholder="希望避免的画面元素"
+              ></textarea>
+            </details>
+          </div>
+          <label id="custom" hidden
+            >ComfyUI API Prompt JSON<textarea
+              id="workflow"
+              class="mono"
+              rows="10"
+              spellcheck="false"
+              placeholder='粘贴 API 格式的工作流，可用 "{{input_image}}" 和 "{{seed}}"'
+            ></textarea>
+          </label>
+          <div id="upload" hidden>
+            <div class="line">
+              <span id="frameLabel">首帧图片</span><span class="spacer"></span
+              ><button type="button" class="quiet" id="clear">清除</button>
+            </div>
+            <label id="drop"
+              ><input id="file" type="file" accept="image/png,image/jpeg,image/webp" /><svg>
+                <use href="#photo" /></svg
+              ><img id="preview" alt="首帧" hidden /><span id="fileName"
+                >拖入或选择图片 · 最大 20 MiB</span
+              ></label
+            >
+          </div>
+          <div id="parameters">
+            <div class="row">
+              <label
+                >画幅<select id="ratio">
+                  <option value="wide">横屏 · 16:9</option>
+                  <option value="tall">竖屏 · 9:16</option>
+                  <option value="square">方形 · 1:1</option>
+                </select></label
+              >
+              <label>分辨率<select id="size"></select></label>
+            </div>
+            <div class="row">
+              <label
+                >时长（秒）<input
+                  id="duration"
+                  type="number"
+                  min="1"
+                  max="15"
+                  value="5"
+                  step=".1"
+                  required
+              /></label>
+              <label
+                >帧率（fps）<input id="fps" type="number" value="16" min="8" max="30" required
+              /></label>
+            </div>
+            <label class="line toggle"
+              ><input id="turbo" type="checkbox" checked />Turbo 加速<span class="spacer"></span
+              ><small id="steps"></small
+            ></label>
+          </div>
+          <div class="row">
+            <label
+              >GPU 路由<select id="gpu">
+                <option value="">自动分配</option>
+                <option>l4</option>
+                <option>a100</option>
+                <option>h100</option>
+                <option>t4</option>
+                <option>other</option>
+              </select></label
+            ><label
+              >指定账号<select id="account">
+                <option value="">不限账号</option>
+              </select></label
+            >
+          </div>
+          <div class="line batch">
+            生成数量<span class="spacer"></span>
+            <div id="count" role="group" aria-label="抽卡数"></div>
+          </div>
+          <p id="error" role="alert"></p>
+          <button class="primary" id="submit">
+            <svg><use href="#play" /></svg><span>加入队列</span><kbd>Ctrl ↵</kbd>
+          </button>
+        </form>
+        <section class="panel board">
+          <div class="line head">
+            <h2>制作列表</h2>
+            <span class="spacer"></span><span id="usage" class="mono"></span>
+          </div>
+          <div class="line metrics" id="metrics"></div>
+          <div class="line tools">
+            <nav id="tabs">
+              <button data-filter="" class="selected">全部</button
+              ><button data-filter="running">生成中</button><button data-filter="queued">排队中</button
+              ><button data-filter="completed">成片</button><button data-filter="failed">失败</button
+              ><button data-filter="cancelled">已取消</button>
+            </nav>
+          </div>
+          <div id="jobs" aria-live="polite"></div>
+          <div id="empty" hidden>
+            <div class="landscape">
+              <img src="/frame.svg" alt="" /><span>REC / STANDBY</span><b>00:00:00:00</b>
+            </div>
+            <h3>还没有镜头</h3>
+            <p>填写画面描述并加入队列，在线节点会自动领取。</p>
+          </div>
+          <div class="line pager" id="pages" hidden>
+            <button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button>
+          </div>
+        </section>
+      </div>
+    </main>
+    <dialog id="login">
+      <div class="cover">
+        <img src="/frame.svg" alt="" />
+        <div class="brand">
+          <svg><use href="#mark" /></svg>Colab Video Hub
+        </div>
+      </div>
+      <form id="sign">
+        <h2>登录制片台</h2>
+        <p>使用 Hub 客户端密钥进入算力池。</p>
+        <label
+          >Client API Token<input
+            type="password"
+            id="token"
+            placeholder="输入客户端密钥"
+            required
+            autocomplete="current-password"
+            autofocus
+        /></label>
+        <p id="loginError" role="alert"></p>
+        <button class="primary">连接工作台</button>
+      </form>
+    </dialog>
+    <dialog id="examples">
+      <div class="line">
+        <h2>API 调用示例</h2>
+        <span class="spacer"></span><button id="close">关闭</button>
+      </div>
+      <p>
+        先设置环境变量 CLIENT_API_TOKEN。任选一段运行，默认文生视频。设置 FRAME
+        为本地图片路径后会先上传首帧，改用图生视频。
+      </p>
+      <p>
+        每次运行创建一个任务并等待完成，成片保存为任务 ID.mp4。curl 版使用 Bash 和 jq，Python 版需要
+        requests。
+      </p>
+      <div id="snippets"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

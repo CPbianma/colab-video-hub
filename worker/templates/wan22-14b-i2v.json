@@ -1,0 +1,400 @@
+{
+  "97": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "{{input_image}}"
+    }
+  },
+  "108": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "filename_prefix": "video/hub",
+      "format": "mp4",
+      "codec": "h264",
+      "video": [
+        "94",
+        0
+      ],
+      "format.codec": "h264"
+    }
+  },
+  "98": {
+    "class_type": "WanImageToVideo",
+    "inputs": {
+      "width": 640,
+      "height": 640,
+      "length": [
+        "163",
+        1
+      ],
+      "batch_size": 1,
+      "positive": [
+        "93",
+        0
+      ],
+      "negative": [
+        "89",
+        0
+      ],
+      "vae": [
+        "90",
+        0
+      ],
+      "start_image": [
+        "97",
+        0
+      ]
+    }
+  },
+  "94": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "fps": [
+        "162",
+        0
+      ],
+      "bit_depth": 8,
+      "images": [
+        "87",
+        0
+      ]
+    }
+  },
+  "104": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": {
+      "shift": 5.000000000000001,
+      "model": [
+        "116",
+        0
+      ]
+    }
+  },
+  "89": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "84",
+        0
+      ]
+    }
+  },
+  "128": {
+    "class_type": "PrimitiveInt",
+    "inputs": {
+      "value": 20
+    }
+  },
+  "87": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "85",
+        0
+      ],
+      "vae": [
+        "90",
+        0
+      ]
+    }
+  },
+  "93": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "",
+      "clip": [
+        "84",
+        0
+      ]
+    }
+  },
+  "131": {
+    "class_type": "PrimitiveBoolean",
+    "inputs": {
+      "value": true
+    }
+  },
+  "90": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    }
+  },
+  "84": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan",
+      "device": "default"
+    }
+  },
+  "96": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "95": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "127": {
+    "class_type": "PrimitiveInt",
+    "inputs": {
+      "value": 10
+    }
+  },
+  "126": {
+    "class_type": "PrimitiveFloat",
+    "inputs": {
+      "value": 3.5
+    }
+  },
+  "102": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+      "strength_model": 1.0000000000000002,
+      "model": [
+        "96",
+        0
+      ]
+    }
+  },
+  "101": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+      "strength_model": 1.0000000000000002,
+      "model": [
+        "95",
+        0
+      ]
+    }
+  },
+  "86": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "add_noise": "enable",
+      "noise_seed": 0,
+      "steps": [
+        "119",
+        0
+      ],
+      "cfg": [
+        "120",
+        0
+      ],
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": 0,
+      "end_at_step": [
+        "125",
+        0
+      ],
+      "return_with_leftover_noise": "enable",
+      "model": [
+        "104",
+        0
+      ],
+      "positive": [
+        "98",
+        0
+      ],
+      "negative": [
+        "98",
+        1
+      ],
+      "latent_image": [
+        "98",
+        2
+      ]
+    }
+  },
+  "85": {
+    "class_type": "KSamplerAdvanced",
+    "inputs": {
+      "add_noise": "disable",
+      "noise_seed": 0,
+      "steps": [
+        "119",
+        0
+      ],
+      "cfg": [
+        "120",
+        0
+      ],
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "start_at_step": [
+        "125",
+        0
+      ],
+      "end_at_step": [
+        "119",
+        0
+      ],
+      "return_with_leftover_noise": "disable",
+      "model": [
+        "103",
+        0
+      ],
+      "positive": [
+        "98",
+        0
+      ],
+      "negative": [
+        "98",
+        1
+      ],
+      "latent_image": [
+        "86",
+        0
+      ]
+    }
+  },
+  "122": {
+    "class_type": "PrimitiveFloat",
+    "inputs": {
+      "value": 1
+    }
+  },
+  "124": {
+    "class_type": "PrimitiveInt",
+    "inputs": {
+      "value": 2
+    }
+  },
+  "118": {
+    "class_type": "PrimitiveInt",
+    "inputs": {
+      "value": 4
+    }
+  },
+  "116": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": [
+        "131",
+        0
+      ],
+      "on_false": [
+        "95",
+        0
+      ],
+      "on_true": [
+        "101",
+        0
+      ]
+    }
+  },
+  "125": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": [
+        "131",
+        0
+      ],
+      "on_false": [
+        "127",
+        0
+      ],
+      "on_true": [
+        "124",
+        0
+      ]
+    }
+  },
+  "119": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": [
+        "131",
+        0
+      ],
+      "on_false": [
+        "128",
+        0
+      ],
+      "on_true": [
+        "118",
+        0
+      ]
+    }
+  },
+  "120": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": [
+        "131",
+        0
+      ],
+      "on_false": [
+        "126",
+        0
+      ],
+      "on_true": [
+        "122",
+        0
+      ]
+    }
+  },
+  "103": {
+    "class_type": "ModelSamplingSD3",
+    "inputs": {
+      "shift": 5.000000000000001,
+      "model": [
+        "117",
+        0
+      ]
+    }
+  },
+  "117": {
+    "class_type": "ComfySwitchNode",
+    "inputs": {
+      "switch": [
+        "131",
+        0
+      ],
+      "on_false": [
+        "96",
+        0
+      ],
+      "on_true": [
+        "102",
+        0
+      ]
+    }
+  },
+  "161": {
+    "class_type": "PrimitiveFloat",
+    "inputs": {
+      "value": 5
+    }
+  },
+  "162": {
+    "class_type": "PrimitiveFloat",
+    "inputs": {
+      "value": 16
+    }
+  },
+  "163": {
+    "class_type": "ComfyMathExpression",
+    "inputs": {
+      "expression": "floor (a * b + 1)",
+      "values.a": [
+        "161",
+        0
+      ],
+      "values.b": [
+        "162",
+        0
+      ]
+    }
+  }
+}
