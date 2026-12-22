@@ -2,6 +2,12 @@
 
 本次验收在 Windows amd64 上使用 Go 1.24.13、Python 3.14.3 和本机浏览器。网络服务测试均使用回环地址、临时目录和临时鉴权值。
 
+## 第三轮返修 · Nginx 重载后的 SNI 探测
+
+据部署反馈，Nginx 重载时旧 worker 仍可能接收 443 连接，导致 TLS 握手失败（curl 退出码 35）。脚本现要求安装 `ss`，每轮先确认 `127.0.0.1:10450` 正在监听，再经本机 443 和域名 SNI 请求 `/healthz`。每次 curl 最长 5 秒，轮间等待 1 秒，连续两次成功才通过。15 轮内未稳定则触发回滚。首次签发证书时为 Certbot 添加 `--deploy-hook "systemctl reload nginx"`，已有证书的续期配置不会被改写。
+
+`bash -n deploy/deploy-tokyo.sh` 通过，`python -m unittest discover -s worker/tests -v` 22 项全部通过。新增离线测试模拟监听延迟及间歇性握手失败，第 6 轮连续成功后通过。持续握手失败时，15 次探测、14 次等待后仅触发一次模拟回滚。本轮未连接东京服务器，未实际重载 Nginx 或执行证书续期。
+
 ## 第二轮返修
 
 | 检查命令 | 最终复跑结果 |
