@@ -86,7 +86,7 @@ CU 费率会随时间、GPU、内存配置和套餐变化。下表是规划假�
 
 2. 读第 0 格的说明。第 1 格拉取项目与固定版本的 ComfyUI，通过 uv 安装依赖。可配置 `PRELOAD_PRESET` 预下载单个预设、`IDLE_TIMEOUT_MIN`。预热只下载校验，不生成收费测试片。第 2 格在 Notebook 内核中读取 Secrets 并运行 Agent，保持该格运行。无需 Drive 同步。新提交生效前先重启运行时以清除 Python 模块缓存。
 3. 可在第 1 格用 `os.environ` 覆盖 `MINIMAX_CLIP_VARIANT=auto|int8|nvfp4` 和 `CU_PER_HOUR`。可选的 `HF_TOKEN` 由第 2 格在 Worker 运行期间写入环境变量，退出时恢复。下载器用 requests 请求头或 aria2c 的标准输入传递凭证。默认不公开 ComfyUI。仅调试时可选 `DEBUG_TUNNEL`，单独使用强制 HTTP/2 的 Quick Tunnel 和本地 Caddy 临时密码，约 30 分钟关闭。临时凭证仅显示在该格，勿分享输出。正常队列完全不需要此选项。
-4. 普通 Linux GPU 主机也可运行。先装好兼容的 GPU PyTorch、ComfyUI 及其 requirements 和 `worker/requirements.txt`，设置上述三个同名环境变量及 `COMFY_DIR`，在仓库根执行 `python -m worker.worker_agent`。小于 20 GiB 显存用 `--lowvram`，其余用 `--normalvram`。ComfyUI 只监听 `127.0.0.1:8188`，日志位于其父目录的 `comfy.log`。每个运行时只运行一个 Agent 和一份专用 ComfyUI。
+4. 普通 Linux GPU 主机也可运行。先装好兼容的 GPU PyTorch、ComfyUI 及其 requirements 和 `worker/requirements.txt`，设置上述三个同名环境变量及 `COMFY_DIR`，在仓库根执行 `python -m worker.worker_agent`。小于 20 GiB 显存用 `--lowvram`，其余不传 VRAM 参数（当前 ComfyUI 已移除 `--normalvram`，默认动态 VRAM）。ComfyUI 只监听 `127.0.0.1:8188`，日志位于其父目录的 `comfy.log`。每个运行时只运行一个 Agent 和一份专用 ComfyUI。
 
 ## 东京部署
 

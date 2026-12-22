@@ -127,7 +127,7 @@ class Supervisor:
                     "HF_TOKEN",
                 )
             }
-            mode = "--lowvram" if self.mem < 20 else "--normalvram"
+            mode = ["--lowvram"] if self.mem < 20 else []
             with (COMFY.parent / "comfy.log").open("ab") as log:
                 self.proc = subprocess.Popen(
                     [
@@ -137,7 +137,7 @@ class Supervisor:
                         "127.0.0.1",
                         "--port",
                         "8188",
-                        mode,
+                        *mode,
                         "--preview-method",
                         "none",
                     ],
