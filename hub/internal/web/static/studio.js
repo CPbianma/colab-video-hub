@@ -7,15 +7,17 @@ const states = {
   cancelled: '已取消',
   failed: '失败',
   idle: '空闲',
-  busy: '工作中',
+  busy: '渲染中',
   offline: '离线',
 };
+const ratioLabels = { wide: '16:9', tall: '9:16', square: '1:1' };
 const esc = (s) =>
   String(s ?? '').replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const gb = (n) => (n / 2 ** 30).toFixed(2);
+
 let models = [],
   workers = [],
   currentJobs = [],
@@ -30,12 +32,36 @@ let stream,
   generation = 0,
   updatedAt = 0,
   base = location.origin;
+
 function toast(msg) {
-  $('toast').textContent = msg;
-  $('toast').hidden = false;
+  const el = $('toast');
+  el.textContent = msg;
+  el.hidden = false;
   clearTimeout(timer);
-  timer = setTimeout(() => ($('toast').hidden = true), 3200);
+  timer = setTimeout(() => (el.hidden = true), 3200);
 }
+
+function positionGlider(container, glider, active, immediate = false) {
+  if (!container || !glider || !active) return;
+  if (immediate) glider.style.transition = 'none';
+  glider.style.width = active.offsetWidth + 'px';
+  glider.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+  if (immediate) {
+    void glider.offsetWidth;
+    glider.style.transition = '';
+  }
+}
+
+function syncTabGlider(immediate = false) {
+  const nav = $('tabs');
+  positionGlider(nav, $('tabGlider'), nav?.querySelector('.selected'), immediate);
+}
+
+function syncBatchGlider(immediate = false) {
+  const seg = $('count');
+  positionGlider(seg, seg?.querySelector('.glider'), seg?.querySelector('.selected'), immediate);
+}
+
 function lock() {
   stream?.close();
   clearTimeout(refreshTimer);
@@ -46,6 +72,7 @@ function lock() {
   $('examples').close();
   $('login').showModal();
 }
+
 async function request(path, method = 'GET', body, headers = {}) {
   const options = { method, headers };
   if (body instanceof File) options.body = body;
@@ -66,11 +93,14 @@ async function request(path, method = 'GET', body, headers = {}) {
   }
   return data;
 }
+
 $('login').oncancel = (e) => e.preventDefault();
 $('sign').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await request('auth/session', 'POST', null, { Authorization: 'Bearer ' + $('token').value.trim() });
+    await request('auth/session', 'POST', null, {
+      Authorization: 'Bearer ' + $('token').value.trim(),
+    });
     $('token').value = '';
     $('loginError').textContent = '';
     await init();
@@ -78,6 +108,7 @@ $('sign').onsubmit = async (e) => {
     $('loginError').textContent = e.message;
   }
 };
+
 $('logout').onclick = async () => {
   try {
     await request('auth/session', 'DELETE');
@@ -86,12 +117,17 @@ $('logout').onclick = async () => {
     toast(e.message);
   }
 };
+
 async function init() {
   models = await request('models');
-  $('model').replaceChildren(...models.map((m) => new Option(m.name + '  /  ' + m.mode, m.id)));
+  $('model').replaceChildren(...models.map((m) => new Option(m.name + '  ·  ' + m.mode, m.id)));
   chooseModel();
   await refresh();
   $('login').close();
+  requestAnimationFrame(() => {
+    syncTabGlider(true);
+    syncBatchGlider(true);
+  });
   stream?.close();
   stream = new EventSource(api + 'events');
   let lastEvent = null;
@@ -102,15 +138,16 @@ async function init() {
     if (lastEvent === e.data) return;
     lastEvent = e.data;
     $('live').innerHTML = '<i></i>实时连接';
-    $('live').className = 'online';
+    $('live').className = 'live-pill online';
     schedule();
   };
   stream.onerror = () => {
-    $('live').className = '';
+    $('live').className = 'live-pill';
     $('live').innerHTML = '<i></i>正在重连';
     if (stream.readyState === EventSource.CLOSED) schedule();
   };
 }
+
 function schedule() {
   if (refreshTimer) return;
   refreshTimer = setTimeout(() => {
@@ -118,6 +155,7 @@ function schedule() {
     refresh().catch((e) => toast(e.message));
   }, 800);
 }
+
 async function refresh() {
   const ticket = ++generation;
   const [s, ws, jobs] = await Promise.all([
@@ -158,6 +196,7 @@ async function refresh() {
   $('prev').disabled = page === 1;
   $('next').disabled = page * 12 >= jobs.total;
 }
+
 function renderPool(s) {
   const list = [...workers];
   for (let i = 1; list.length < 4; i++) {
@@ -168,28 +207,31 @@ function renderPool(s) {
     list
       .map((w, i) => {
         const off = w.status === 'offline';
-        const gpu = off ? '等待 Colab 连接' : esc(w.gpu_name) + ' · ' + w.vram_gb + ' GiB';
-        const warm = w.active_model ? '热 · ' + esc(w.active_model) : '未预热';
+        const gpu = off ? '等待 Colab 节点上线' : esc(w.gpu_name) + ' · ' + w.vram_gb + ' GiB';
+        const detail = off
+          ? '已出片 ' + (w.completed_jobs || 0)
+          : (w.active_model ? '已热载 · ' + esc(w.active_model) : '已就绪') +
+            ' · <span data-idle="' +
+            i +
+            '"></span>';
         return (
           '<div class="unit ' +
           w.status +
           '"><div class="line"><svg><use href="#cpu"/></svg><strong>' +
           esc(w.account_label) +
-          '</strong><span class="spacer"></span><small><i></i>' +
+          '</strong><span class="spacer"></span><span class="state-chip"><i></i>' +
           states[w.status] +
-          '</small></div><p>' +
+          '</span></div><p>' +
           gpu +
-          '</p><p>' +
-          (off ? '已出片 ' + (w.completed_jobs || 0) : warm) +
-          '</p>' +
-          (off ? '' : '<p>已出片 ' + w.completed_jobs + ' · <span data-idle="' + i + '"></span></p>') +
-          '</div>'
+          '</p><p class="meta-sub">' +
+          detail +
+          '</p></div>'
         );
       })
       .join('') +
-    '<div class="unit"><div class="line"><strong>东京暂存盘</strong><span class="spacer"></span><small>' +
+    '<div class="unit"><div class="line"><svg><use href="#disk"/></svg><strong>东京暂存盘</strong><span class="spacer"></span><span class="state-chip mono">' +
     Math.round(s.storage_ratio * 100) +
-    '%</small></div><p class="mono">' +
+    '%</span></div><p class="mono">' +
     gb(s.storage_bytes) +
     ' / ' +
     gb(s.max_storage_bytes) +
@@ -198,25 +240,32 @@ function renderPool(s) {
     '"></progress></div>';
   countdown();
 }
+
 function countdown() {
   for (const item of document.querySelectorAll('[data-idle]')) {
     const w = workers[+item.dataset.idle];
+    if (!w) continue;
     const left = Math.max(
       0,
       w.idle_timeout_sec - w.idle_seconds - Math.floor((Date.now() - updatedAt) / 1000),
     );
     item.textContent =
       w.status === 'busy'
-        ? '正在生成'
+        ? '渲染中'
         : !w.idle_timeout_sec
           ? '常驻'
           : Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') + ' 后释放';
   }
 }
 setInterval(countdown, 1000);
+
 const preset = () => models.find((m) => m.id === $('model').value);
+
 function resolution() {
   const ratio = $('ratio').value;
+  const reticle = $('ratioBadge')?.querySelector('.reticle');
+  if (reticle) reticle.dataset.ratio = ratio;
+  if ($('ratioText')) $('ratioText').textContent = ratioLabels[ratio] || '16:9';
   const pairs =
     ratio === 'square'
       ? [
@@ -237,11 +286,13 @@ function resolution() {
   );
   $('size').selectedIndex = 1;
 }
+
 function chooseModel() {
   const m = preset(),
     custom = m.mode === 'JSON',
     h3 = m.id.startsWith('minimax');
   $('standard').hidden = $('parameters').hidden = custom;
+  $('ratioBadge').hidden = custom;
   for (const e of ['prompt', 'duration', 'fps']) $(e).disabled = custom;
   $('workflow').required = custom;
   $('custom').hidden = !custom;
@@ -257,13 +308,14 @@ function chooseModel() {
     m.mode +
     '</span><span class="tag">' +
     esc(m.recommended_gpu) +
-    '</span><span>' +
-    (m.min_vram_gb ? m.min_vram_gb + ' GiB+' : '') +
-    '</span><small>' +
+    '</span>' +
+    (m.min_vram_gb ? '<span class="tag mono">' + m.min_vram_gb + ' GiB+</span>' : '') +
+    '<small>' +
     esc(m.features) +
     '</small>';
   steps();
 }
+
 function steps() {
   const m = preset();
   $('steps').textContent =
@@ -271,9 +323,11 @@ function steps() {
     ' 步 · ' +
     ($('turbo').checked ? (m.turbo_steps === 4 ? 'LightX2V' : 'Turbo LoRA') : '标准质量');
 }
+
 $('ratio').onchange = resolution;
 $('model').onchange = chooseModel;
 $('turbo').onchange = steps;
+
 function setFile(f, id = '') {
   if (f && (f.size > 20 * 2 ** 20 || !['image/png', 'image/jpeg', 'image/webp'].includes(f.type)))
     return toast('请使用 20 MiB 以内的 PNG、JPEG 或 WebP');
@@ -289,6 +343,7 @@ function setFile(f, id = '') {
       ? '复用服务器首帧 ' + id.slice(0, 8) + ' · 原任务删除后可能需要重新选图'
       : '拖入或选择图片 · 最大 20 MiB';
 }
+
 $('clear').onclick = () => setFile(null);
 $('file').onchange = (e) => setFile(e.target.files[0]);
 $('drop').ondragover = (e) => {
@@ -301,24 +356,26 @@ $('drop').ondrop = (e) => {
   $('drop').classList.remove('drag');
   setFile(e.dataTransfer.files[0]);
 };
-function batch(n) {
+
+function batch(n, immediate = false) {
   count = n;
-  $('count').innerHTML = [1, 2, 3, 4]
-    .map(
-      (i) =>
-        '<button type="button" data-count="' +
-        i +
-        '" class="' +
-        (n === i ? 'selected' : '') +
-        '">' +
-        i +
-        '×</button>',
-    )
-    .join('');
+  const seg = $('count');
+  if (!seg.querySelector('button')) {
+    seg.innerHTML =
+      '<span class="glider" aria-hidden="true"></span>' +
+      [1, 2, 3, 4]
+        .map((i) => '<button type="button" data-count="' + i + '">' + i + '×</button>')
+        .join('');
+  }
+  for (const b of seg.querySelectorAll('button'))
+    b.classList.toggle('selected', +b.dataset.count === n);
+  syncBatchGlider(immediate);
 }
+
 $('count').onclick = (e) => {
   if (e.target.dataset.count) batch(+e.target.dataset.count);
 };
+
 function reuse(j) {
   $('model').value = j.model;
   chooseModel();
@@ -345,8 +402,9 @@ function reuse(j) {
   setFile(null, j.upload_id || '');
   steps();
   $('create').scrollIntoView({ block: 'nearest' });
-  toast('参数已复用，提交时生成新种子');
+  toast('已复用参数，提交将生成新种子');
 }
+
 $('create').onsubmit = async (e) => {
   e.preventDefault();
   if ($('submit').disabled) return;
@@ -370,8 +428,6 @@ $('create').onsubmit = async (e) => {
       if (!body.prompt) throw Error('请填写画面描述');
     }
     if (m.mode !== 'T2V') {
-      // A local file survives deletions on the Hub. Never reuse its transient
-      // upload ID across submissions, including after a failed request.
       const uploaded = file ? (await request('uploads', 'POST', file)).upload_id : remoteUpload;
       if (!uploaded && m.mode === 'I2V') throw Error('请选择首帧图片');
       if (uploaded) body.upload_id = uploaded;
@@ -394,9 +450,11 @@ $('create').onsubmit = async (e) => {
     $('submit').disabled = false;
   }
 };
+
 $('create').onkeydown = (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('create').requestSubmit();
 };
+
 function renderJobs() {
   const parent = $('jobs');
   const keep = new Set();
@@ -423,37 +481,39 @@ function renderJobs() {
       card.prepend(v);
     }
     const info = card.querySelector('.info');
-    const btn = (op, label) => '<button data-op="' + op + '">' + label + '</button>';
+    const btn = (op, label) => '<button type="button" data-op="' + op + '">' + label + '</button>';
     const running = j.status === 'running',
       pending = running || j.status === 'queued';
     const time = new Date(j.created_at).toLocaleTimeString('zh-CN', { hour12: false });
     const html =
       '<div class="line"><span class="tag ' +
       j.status +
+      (running ? ' busy' : '') +
       '">' +
+      (running ? '<i></i>' : '') +
       states[j.status] +
       '</span><small class="mono">' +
       time +
-      '</small><span class="spacer"></span><small>' +
+      '</small><span class="spacer"></span><small class="mono">' +
       esc(j.account_label || j.preferred_worker || '自动分配') +
       '</small></div>' +
       '<p class="prompt">' +
-      esc(j.prompt || '自定义工作流') +
-      '</p><p>' +
+      esc(j.prompt || '自定义 ComfyUI 工作流') +
+      '</p><p class="spec-line mono">' +
       esc(j.model) +
-      (j.width ? ' · ' + j.width + ' × ' + j.height + ' · ' + j.duration + ' s' : '') +
+      (j.width ? ' · ' + j.width + '×' + j.height + ' · ' + j.duration + 's' : '') +
       '</p>' +
       (running
         ? '<progress max="100" value="' +
           j.progress +
-          '"></progress><p>' +
+          '"></progress><p class="stage-line mono">' +
           Math.round(j.progress) +
           '% · ' +
           esc(j.stage) +
           '</p>'
         : '') +
       (j.error ? '<p class="warning">' + esc(j.error) + '</p>' : '') +
-      (j.artifact_evicted ? '<p>暂存盘已回收视频</p>' : '') +
+      (j.artifact_evicted ? '<p class="evicted">暂存盘已按 10 GiB 配额自动回收视频</p>' : '') +
       '<div class="actions line">' +
       (playable ? '<a href="' + path + '/video?download=1">下载 MP4</a>' : '') +
       btn('reuse', '复用参数') +
@@ -467,8 +527,9 @@ function renderJobs() {
   }
   for (const card of Array.from(parent.children)) if (!keep.has(card)) card.remove();
   $('empty').hidden = currentJobs.length > 0;
-  $('empty').querySelector('h3').textContent = filter ? '没有符合筛选条件的镜头' : '还没有镜头';
+  $('empty').querySelector('h3').textContent = filter ? '该筛选下暂无镜头' : '暂无镜头任务';
 }
+
 $('jobs').onclick = async (e) => {
   const op = e.target.dataset.op;
   if (!op) return;
@@ -482,23 +543,31 @@ $('jobs').onclick = async (e) => {
     toast(e.message);
   }
 };
+
 function selectFilter(f) {
   filter = f;
   page = 1;
-  for (const b of $('tabs').children) b.classList.toggle('selected', b.dataset.filter === f);
+  for (const b of $('tabs').querySelectorAll('button'))
+    b.classList.toggle('selected', b.dataset.filter === f);
+  syncTabGlider();
   refresh().catch((e) => toast(e.message));
 }
+
 $('tabs').onclick = (e) => {
-  if (e.target.dataset.filter !== undefined) selectFilter(e.target.dataset.filter);
+  const btn = e.target.closest('button');
+  if (btn && btn.dataset.filter !== undefined) selectFilter(btn.dataset.filter);
 };
+
 $('prev').onclick = () => {
   page--;
   schedule();
 };
+
 $('next').onclick = () => {
   page++;
   schedule();
 };
+
 $('api').onclick = () => {
   const endpoint = new URL(api, base).href;
   const samples = {
@@ -572,29 +641,40 @@ with call("GET", path + "/video?download=1", stream=True) as video:
   $('snippets').innerHTML = Object.entries(samples)
     .map(
       ([k, s]) =>
-        '<div class="line">' +
+        '<div class="line snippet-head"><span>' +
         k +
-        '<span class="spacer"></span><button data-copy="' +
+        '</span><span class="spacer"></span><button type="button" data-copy="' +
         k +
-        '">复制</button></div><pre>' +
+        '">复制代码</button></div><pre>' +
         esc(s) +
         '</pre>',
     )
     .join('');
   $('snippets').onclick = async (e) => {
-    if (!e.target.dataset.copy) return;
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    const key = btn.dataset.copy;
     try {
-      await navigator.clipboard.writeText(samples[e.target.dataset.copy]);
-      e.target.textContent = '已复制';
+      await navigator.clipboard.writeText(samples[key]);
+      btn.textContent = '已复制';
+      toast('已复制 ' + key + ' 示例');
+      setTimeout(() => (btn.textContent = '复制代码'), 1800);
     } catch {
-      e.target.textContent = '请手动复制';
+      btn.textContent = '请手动复制';
     }
   };
   $('examples').showModal();
 };
+
 $('close').onclick = () => $('examples').close();
+window.addEventListener('resize', () => {
+  syncTabGlider(true);
+  syncBatchGlider(true);
+});
+
 resolution();
-batch(1);
+batch(1, true);
+syncTabGlider(true);
 init().catch((e) => {
   lock();
   if (!e.message.includes('登录')) $('loginError').textContent = e.message;

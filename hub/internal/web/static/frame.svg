@@ -1,18 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" fill="none">
-<defs>
-<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#212727"/><stop offset="1" stop-color="#635948"/></linearGradient>
-<linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ffcd8a"/><stop offset="1" stop-color="#da804d"/></linearGradient>
-<pattern id="lines" width="3" height="4" patternUnits="userSpaceOnUse"><path stroke="#fff" opacity=".055" d="M0 0h3"/></pattern>
-</defs>
-<rect width="760" height="330" fill="url(#sky)"/>
-<circle cx="472" cy="146" r="77" fill="url(#sun)"/>
-<path fill="#716955" d="M0 169 98 118 168 140 253 95 307 109 345 124 387 140 444 174 501 164 529 152 575 131 602 143 647 136 760 105V330H0Z"/>
-<path fill="#514f45" d="M0 101 68 118 114 125 193 157 255 146 308 163 371 171 449 200 543 173 586 143 622 133 680 90 760 105V330H0Z"/>
-<path fill="#3c4039" d="M0 159 95 140 192 162 226 169 282 183 373 214 483 226 626 163 644 155 688 144 760 96V330H0Z"/>
-<path fill="#2a302c" d="M0 126 53 141 115 173 196 194 268 225 317 232 379 248 441 251 498 244 576 217 690 192 760 180V330H0Z"/>
-<path fill="#1b211e" d="m0 179 75 30 125 31 81 14 117 20 68-2 95-22 97-21 102-34v135H0Z"/>
-<path stroke="#ffca8a" opacity=".69" d="M462 227q-70 3-22 10t-12 9q-125 4-40 14t-30 13q-97 6-156 56"/>
-<path stroke="#302d29" stroke-width="2" d="m390 101 8 4 7-5m-37 22 6 2 6-4m29 1 4 2 5-4"/>
-<rect width="760" height="330" fill="url(#lines)"/>
-<path stroke="#fbf5df" opacity=".55" stroke-width="2" d="M22 48V22h26m664 0h26v26M22 282v26h26m664 0h26v-26"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" fill="none">
+  <defs>
+    <pattern id="microgrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M20 0H0V20" stroke="#141517" stroke-opacity="0.042" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="wash" x1="0" y1="0" x2="760" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAFAF8"/>
+      <stop offset="100%" stop-color="#F0F0EC"/>
+    </linearGradient>
+    <radialGradient id="lens" cx="50%" cy="52%" r="44%">
+      <stop offset="0%" stop-color="#DC4220" stop-opacity="0.065"/>
+      <stop offset="100%" stop-color="#DC4220" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="760" height="320" fill="url(#wash)"/>
+  <rect width="760" height="320" fill="url(#microgrid)"/>
+  <rect width="760" height="320" fill="url(#lens)"/>
+  <!-- Optical safe-area frame with generous top/bottom margin for header/slate labels -->
+  <rect x="172" y="64" width="416" height="196" rx="4" stroke="#141517" stroke-opacity="0.14" stroke-width="1"/>
+  <rect x="198" y="82" width="364" height="160" stroke="#141517" stroke-opacity="0.08" stroke-dasharray="4 4" stroke-width="1"/>
+  <!-- Rule of thirds hairlines -->
+  <line x1="310.7" y1="64" x2="310.7" y2="260" stroke="#141517" stroke-opacity="0.06" stroke-width="1"/>
+  <line x1="449.3" y1="64" x2="449.3" y2="260" stroke="#141517" stroke-opacity="0.06" stroke-width="1"/>
+  <line x1="172" y1="129.3" x2="588" y2="129.3" stroke="#141517" stroke-opacity="0.06" stroke-width="1"/>
+  <line x1="172" y1="194.7" x2="588" y2="194.7" stroke="#141517" stroke-opacity="0.06" stroke-width="1"/>
+  <!-- Corner viewfinder registration brackets -->
+  <path d="M172 84V64h20M568 64h20v20M172 240v20h20M568 260h20v-20" stroke="#141517" stroke-opacity="0.46" stroke-width="1.6"/>
+  <!-- Center optical crosshair & REC registration dot -->
+  <circle cx="380" cy="162" r="28" stroke="#141517" stroke-opacity="0.16" stroke-width="1"/>
+  <circle cx="380" cy="162" r="13" stroke="#141517" stroke-opacity="0.12" stroke-width="1"/>
+  <path d="M380 124v15M380 185v15M342 162h15M403 162h15" stroke="#141517" stroke-opacity="0.34" stroke-width="1.2"/>
+  <circle cx="380" cy="162" r="3.6" fill="#DC4220"/>
+  <!-- Film perforation ticks along left and right edges -->
+  <g fill="#141517" fill-opacity="0.085">
+    <rect x="26" y="72" width="12" height="16" rx="2"/>
+    <rect x="26" y="110" width="12" height="16" rx="2"/>
+    <rect x="26" y="148" width="12" height="16" rx="2"/>
+    <rect x="26" y="186" width="12" height="16" rx="2"/>
+    <rect x="26" y="224" width="12" height="16" rx="2"/>
+    <rect x="722" y="72" width="12" height="16" rx="2"/>
+    <rect x="722" y="110" width="12" height="16" rx="2"/>
+    <rect x="722" y="148" width="12" height="16" rx="2"/>
+    <rect x="722" y="186" width="12" height="16" rx="2"/>
+    <rect x="722" y="224" width="12" height="16" rx="2"/>
+  </g>
+  <!-- Bottom millimeter calibration scale -->
+  <g stroke="#141517" stroke-opacity="0.22" stroke-width="1">
+    <line x1="250" y1="296" x2="510" y2="296"/>
+    <line x1="250" y1="290" x2="250" y2="296"/>
+    <line x1="282.5" y1="292" x2="282.5" y2="296"/>
+    <line x1="315" y1="290" x2="315" y2="296"/>
+    <line x1="347.5" y1="292" x2="347.5" y2="296"/>
+    <line x1="380" y1="288" x2="380" y2="296" stroke="#DC4220" stroke-opacity="0.85"/>
+    <line x1="412.5" y1="292" x2="412.5" y2="296"/>
+    <line x1="445" y1="290" x2="445" y2="296"/>
+    <line x1="477.5" y1="292" x2="477.5" y2="296"/>
+    <line x1="510" y1="290" x2="510" y2="296"/>
+  </g>
 </svg>
