@@ -55,19 +55,29 @@ class ComfyClient:
         resp.raise_for_status()
         return resp
 
-    def healthy(self):
+    def healthy(self, timeout=2):
         try:
-            return self.request("GET", "/system_stats", timeout=2).ok
+            return self.request("GET", "/system_stats", timeout=timeout).ok
         except (requests.RequestException, RuntimeError, ValueError):
             return False
 
-    def wait_ready(self, cancel, timeout=180):
+    def wait_ready(self, cancel, timeout=180, check_proc=None):
         until = time.monotonic() + timeout
         while time.monotonic() < until:
             check(cancel)
-            if self.healthy():
+            if check_proc is not None:
+                check_proc()
+            # Keep the local HTTP probe and backoff shorter than a second so
+            # a dead child doesn't spend the startup timeout polling its port.
+            ready = self.healthy(timeout=0.35)
+            if check_proc is not None:
+                check_proc()
+            if ready:
                 return
-            cancel.wait(1)
+            cancel.wait(min(0.25, max(0, until - time.monotonic())))
+        check(cancel)
+        if check_proc is not None:
+            check_proc()
         raise TimeoutError("ComfyUI did not start; inspect /content/comfy.log")
 
     def upload(self, image, mime):

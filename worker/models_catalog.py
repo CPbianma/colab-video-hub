@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ WEIGHTS = json.loads((ROOT / "weights.json").read_bytes())
 INT8 = "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
 FP4 = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
 DISK_RESERVE = 4 << 30
+PROGRESS_INTERVAL = 5.0
 
 
 @dataclass(frozen=True)
@@ -89,7 +91,45 @@ def check(cancel):
         raise Cancelled()
 
 
-def transfer(name, part, cancel):
+def _allocated_bytes(path):
+    """Parallel aria2 writes may extend the file far beyond the received data."""
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return 0
+    if hasattr(stat, "st_blocks"):
+        return min(stat.st_size, stat.st_blocks * 512)
+    return stat.st_size
+
+
+class _DownloadMeter:
+    def __init__(self, total, initial, on_progress):
+        self.total = total
+        self.previous = initial
+        self.on_progress = on_progress
+        self.last = time.monotonic()
+
+    def sample(self, read_bytes, *, final=False):
+        if self.on_progress is None:
+            return
+        now = time.monotonic()
+        elapsed = now - self.last
+        if not final and elapsed < PROGRESS_INTERVAL:
+            return
+        done = min(self.total, read_bytes())
+        if final and done == self.previous:
+            return
+        speed = max(0, done - self.previous) / elapsed if elapsed > 0 else 0
+        remaining = self.total - done
+        eta = math.ceil(remaining / speed) if speed else None
+        self.previous, self.last = done, now
+        self.on_progress(done, self.total, speed, 0 if not remaining else eta)
+
+
+def transfer(name, part, cancel, on_progress=None):
+    """Report (received bytes, total bytes, bytes/s, ETA seconds or None)."""
+    check(cancel)
+    size = WEIGHTS[name]["size"]
     token = os.getenv("HF_TOKEN", "").strip()
     if token and (not token.isascii() or not token.isprintable() or " " in token):
         raise ValueError("Invalid HF_TOKEN format")
@@ -99,6 +139,8 @@ def transfer(name, part, cancel):
             "aria2c",
             "-x16",
             "-s16",
+            "--min-split-size=4M",
+            "--async-dns=false",
             "-c",
             "--file-allocation=none",
             "--auto-file-renaming=false",
@@ -125,6 +167,11 @@ def transfer(name, part, cancel):
             "CLIENT_API_TOKEN",
         ):
             env.pop(key, None)
+
+        def received():
+            return _allocated_bytes(part)
+
+        meter = _DownloadMeter(size, received(), on_progress)
         with subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -132,18 +179,26 @@ def transfer(name, part, cancel):
             stderr=subprocess.DEVNULL,
             env=env,
         ) as proc:
-            with proc.stdin:
-                proc.stdin.write(entry.encode("utf-8"))
-            while proc.poll() is None:
-                if cancel.wait(0.5):
+            try:
+                with proc.stdin:
+                    proc.stdin.write(entry.encode("utf-8"))
+                while proc.poll() is None:
+                    if cancel.wait(0.5):
+                        raise Cancelled()
+                    meter.sample(received)
+            except BaseException:
+                # A Hub progress callback may also revoke the lease. Do not let
+                # Popen.__exit__ wait for a multi-GB transfer in that case.
+                if proc.poll() is None:
                     proc.terminate()
                     try:
                         proc.wait(5)
                     except subprocess.TimeoutExpired:
                         proc.kill()
-                    raise Cancelled()
+                raise
             if proc.returncode:
                 raise OSError(f"aria2c exit {proc.returncode}: {name}")
+            meter.sample(received, final=True)
         return
     offset = part.stat().st_size if part.exists() else 0
     headers = {"Range": f"bytes={offset}-"} if offset else {}
@@ -155,9 +210,12 @@ def transfer(name, part, cancel):
         ) as resp:
             resp.raise_for_status()
             with part.open("ab" if resp.status_code == 206 else "wb") as out:
+                meter = _DownloadMeter(size, out.tell(), on_progress)
                 for chunk in resp.iter_content(2 << 20):
                     check(cancel)
                     out.write(chunk)
+                    meter.sample(out.tell)
+                meter.sample(out.tell, final=True)
     except requests.RequestException as exc:
         # Request exceptions may contain a signed redirect URL or header value.
         status = getattr(exc.response, "status_code", None)
@@ -201,10 +259,9 @@ class ModelStore:
                     check(cancel)
             check(cancel)
             self._make_room(names, cancel, progress)
-            for i, name in enumerate(names):
+            for index, name in enumerate(names, start=1):
                 check(cancel)
-                progress(3 + 25 * i / len(names), f"权重 {i + 1}/{len(names)} · {name}")
-                self._ensure(name, cancel)
+                self._ensure(name, cancel, progress, index=index, count=len(names))
 
     def _make_room(self, names, cancel, progress):
         """Plan the whole task while holding .hub.lock, including resumable files."""
@@ -219,14 +276,7 @@ class ModelStore:
             size = WEIGHTS[name]["size"]
             if dst.is_file() and dst.stat().st_size == size:
                 continue
-            partial = 0
-            if part.is_file():
-                stat = part.stat()
-                partial = stat.st_size
-                # Parallel range downloads can leave holes in a full-length file.
-                if hasattr(stat, "st_blocks"):
-                    partial = min(partial, stat.st_blocks * 512)
-            needed += max(0, size - partial)
+            needed += max(0, size - _allocated_bytes(part))
 
         free = shutil.disk_usage(self.root).free
         if free >= needed:
@@ -273,30 +323,70 @@ class ModelStore:
         self._forget(dst.name)
         self.verified.add((dst.name, dst.stat().st_mtime_ns, size))
 
-    def _ensure(self, name, cancel):
+    def _ensure(self, name, cancel, progress=None, *, index=1, count=1):
         dst = destination(self.root, name)
         dst.parent.mkdir(exist_ok=True)
         part = dst.with_suffix(".part")
         control = Path(str(part) + ".aria2")
         meta = WEIGHTS[name]
         size = meta["size"]
+        label = f"{index}/{count}"
+
+        def report(fraction, stage):
+            if progress is not None:
+                progress(3 + 25 * (index - 1 + fraction) / count, stage)
+
+        def downloading(done, total, speed, eta):
+            left = "剩余时间待估算"
+            if eta is not None:
+                minutes, seconds = divmod(eta, 60)
+                left = f"剩 {minutes}m{seconds:02d}s" if minutes else f"剩 {seconds}s"
+            report(
+                download_share * done / total,
+                f"权重 {label} · {done / 2**30:.1f}/{total / 2**30:.1f} GiB"
+                f" · {speed / 1e6:.0f} MB/s · {left}",
+            )
+
+        report(0, f"权重 {label} · {name}")
         if (
             dst.exists()
             and (name, dst.stat().st_mtime_ns, size) in self.verified
             and dst.stat().st_size == size
         ):
             self._mark_used(dst, size)
+            report(1, f"缓存命中 {label} · {name}")
             return
+        # Reserve the last tenth of each new file's range for verification.
+        # Files already on disk use the whole range for the hash pass.
+        download_share = 0.0
         if not dst.exists():
             partial = part.stat().st_size if part.exists() else 0
             if partial != size or control.exists():
-                transfer(name, part, cancel)
+                download_share = 0.9
+                transfer(
+                    name,
+                    part,
+                    cancel,
+                    on_progress=downloading if progress is not None else None,
+                )
         candidate = dst if dst.exists() else part
         digest = hashlib.sha256()
+        report(download_share, f"校验 {label} · 0% · {name}")
+        last = time.monotonic()
+        verified = 0
         with candidate.open("rb") as f:
             while chunk := f.read(8 << 20):
                 check(cancel)
                 digest.update(chunk)
+                verified += len(chunk)
+                now = time.monotonic()
+                if now - last >= PROGRESS_INTERVAL and verified < size:
+                    fraction = verified / size
+                    report(
+                        download_share + (1 - download_share) * fraction,
+                        f"校验 {label} · {int(100 * fraction)}% · {name}",
+                    )
+                    last = now
         if candidate.stat().st_size != size or digest.hexdigest() != meta["sha256"]:
             if candidate == part:
                 part.unlink(missing_ok=True)
@@ -308,3 +398,4 @@ class ModelStore:
         if candidate == part:
             os.replace(part, dst)
         self._mark_used(dst, size)
+        report(1, f"校验 {label} · 100% · {name}")

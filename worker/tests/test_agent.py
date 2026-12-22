@@ -4,16 +4,17 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from worker import comfy_client, debug_tunnel, models_catalog, worker_agent
 from worker.comfy_client import ComfyClient, ExecutionError, output_file
 from worker.models_catalog import INT8, Cancelled, ModelStore
-from worker.worker_agent import Agent, Hub
+from worker.worker_agent import Agent, Hub, Supervisor
 
 VIDEO = b"\x00\x00\x00\x18ftypisom0000isommp42"
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(10)
@@ -139,7 +140,15 @@ class IntegrationTests(unittest.TestCase):
             event("progress", node="86", value=1, max=2),
             event("executing", node=None),
         ]
-        self.assertTrue(self.agent.run())
+        with patch.object(
+            self.client, "wait_ready", wraps=self.client.wait_ready
+        ) as ready:
+            self.assertTrue(self.agent.run())
+        self.assertEqual(len(ready.call_args_list), 2)
+        for invocation in ready.call_args_list:
+            self.assertIs(
+                invocation.kwargs["check_proc"], self.agent.supervisor.check_alive
+            )
         s = self.server
         self.assertEqual(s.result, (VIDEO, "w", "l"))
         self.assertIn(PNG, s.image)
@@ -255,7 +264,7 @@ class WeightTests(unittest.TestCase):
 
             disk.side_effect = disk_state
 
-            def download(name, part, cancel):
+            def download(name, part, cancel, on_progress=None):
                 self.assertFalse(old.exists())
                 self.assertFalse(any(p.exists() for p in orphans))
                 self.assertTrue(
@@ -312,6 +321,8 @@ class WeightTests(unittest.TestCase):
                 models_catalog.transfer(name, Path("vae/test.part"), threading.Event())
             args = popen.call_args.args[0]
             self.assertIn("--input-file=-", args)
+            self.assertIn("--min-split-size=4M", args)
+            self.assertIn("--async-dns=false", args)
             self.assertNotIn("unit-test-secret", " ".join(args))
             self.assertNotIn("HF_TOKEN", popen.call_args.kwargs["env"])
             self.assertNotIn("unit-test-secret", str(error.exception))
@@ -319,6 +330,113 @@ class WeightTests(unittest.TestCase):
             self.assertTrue(payload.startswith(models_catalog.url(name) + "\n"))
             self.assertIn("  out=test.part\n", payload)
             self.assertIn("  header=Authorization: Bearer unit-test-secret\n", payload)
+
+    @patch.dict(os.environ, {"HF_TOKEN": "unit-test-secret"})
+    def test_aria_progress_uses_allocated_bytes_and_interval_deltas(self):
+        # A 4096-byte sparse file starts with only two blocks on disk.
+        with (
+            patch.dict(
+                models_catalog.WEIGHTS,
+                {INT8: dict(models_catalog.WEIGHTS[INT8], size=4096)},
+            ),
+            patch.object(models_catalog.shutil, "which", return_value="aria2c"),
+            patch.object(models_catalog.subprocess, "Popen") as popen,
+            patch.object(models_catalog, "time") as clock,
+            patch.object(Path, "stat") as stat,
+        ):
+            proc = popen.return_value.__enter__.return_value
+            proc.poll.side_effect = [None, None, None, None, 0]
+            proc.returncode = 0
+            clock.monotonic.side_effect = [0, 1, 5, 10, 15, 15]
+            stat.side_effect = [
+                Mock(st_size=4096, st_blocks=n) for n in (2, 4, 4, 10, 10)
+            ]
+            cancel = Mock()
+            cancel.is_set.return_value = cancel.wait.return_value = False
+            progress = Mock()
+            models_catalog.transfer(
+                INT8, Path("encoder.part"), cancel, on_progress=progress
+            )
+            self.assertEqual(
+                progress.call_args_list,
+                [
+                    call(2048, 4096, 1024 / 5, 10),
+                    call(2048, 4096, 0, None),
+                    call(4096, 4096, 2048 / 5, 0),
+                ],
+            )
+            self.assertNotIn("unit-test-secret", str(popen.call_args.args[0]))
+            self.assertNotIn("unit-test-secret", str(progress.call_args_list))
+
+    def test_requests_progress_accounts_for_range_or_restart(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(models_catalog.shutil, "which", return_value=None),
+            patch.object(models_catalog.requests, "get") as get,
+            patch.object(models_catalog, "time") as clock,
+            patch.dict(
+                models_catalog.WEIGHTS,
+                {INT8: dict(models_catalog.WEIGHTS[INT8], size=22)},
+            ),
+        ):
+            resp = get.return_value.__enter__.return_value
+            part = Path(root) / "test.part"
+            for status in (206, 200):
+                with self.subTest(status=status):
+                    part.write_bytes(b"ab")
+                    resp.status_code = status
+                    resp.iter_content.return_value = [
+                        b"12",
+                        b"34567890",
+                        b"x" * (10 if status == 206 else 12),
+                    ]
+                    clock.monotonic.side_effect = [0, 1, 5, 10, 10]
+                    progress = Mock()
+                    models_catalog.transfer(INT8, part, threading.Event(), progress)
+                    self.assertEqual(
+                        progress.call_args_list,
+                        [
+                            call(12, 22, 2, 5) if status == 206 else call(10, 22, 2, 6),
+                            call(22, 22, 2 if status == 206 else 2.4, 0),
+                        ],
+                    )
+                    self.assertEqual(part.stat().st_size, 22)
+
+    def test_progress_during_transfer_and_hash_is_monotonic(self):
+        payload = b"a" * (16 << 20)
+        meta = {
+            "path": "vae/test.safetensors",
+            "size": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        }
+
+        def download(name, part, cancel, on_progress):
+            on_progress(len(payload) // 2, len(payload), 94_000_000, 78)
+            part.write_bytes(payload)
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(models_catalog.WEIGHTS, {"test.safetensors": meta}),
+            patch.object(models_catalog, "transfer", side_effect=download),
+            patch.object(models_catalog, "time") as clock,
+        ):
+            clock.monotonic.side_effect = [0, 5, 10]
+            progress = Mock()
+            store = ModelStore(root, INT8)
+            store._ensure(
+                "test.safetensors", threading.Event(), progress, index=3, count=6
+            )
+            values = [item.args[0] for item in progress.call_args_list]
+            stages = [item.args[1] for item in progress.call_args_list]
+            self.assertEqual(values, sorted(values))
+            self.assertAlmostEqual(values[0], 3 + 25 * 2 / 6)
+            self.assertGreater(values[1], values[0])
+            self.assertLess(values[1], values[-1])
+            self.assertAlmostEqual(values[-1], 3 + 25 * 3 / 6)
+            self.assertIn("权重 3/6", stages[1])
+            self.assertIn("GiB · 94 MB/s · 剩 1m18s", stages[1])
+            self.assertIn("校验 3/6 · 50% · test.safetensors", stages)
+            self.assertIn("100%", stages[-1])
 
     @patch.dict(os.environ, {"HF_TOKEN": "unit-test-secret"})
     def test_requests_token_range_and_error_redaction(self):
@@ -364,11 +482,11 @@ class WeightTests(unittest.TestCase):
             disk.return_value.free = 4 << 30
             cache = ModelStore(root, INT8)
             dst = Path(root) / "vae" / key
-            fetch.side_effect = lambda n, p, c: p.write_bytes(b"nope")
+            fetch.side_effect = lambda n, p, c, on_progress=None: p.write_bytes(b"nope")
             with self.assertRaises(OSError):
                 cache._ensure(key, threading.Event())
             self.assertFalse(dst.exists())
-            fetch.side_effect = lambda n, p, c: p.write_bytes(b"good")
+            fetch.side_effect = lambda n, p, c, on_progress=None: p.write_bytes(b"good")
             cache._ensure(key, threading.Event())
             cache._ensure(key, threading.Event())
             self.assertEqual(dst.read_bytes(), b"good")
@@ -384,6 +502,107 @@ class WeightTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_supervisor_vram_flags(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(worker_agent, "COMFY", Path(root) / "ComfyUI"),
+            patch.object(worker_agent.subprocess, "Popen") as popen,
+        ):
+            client = Mock()
+            client.healthy.return_value = False
+            for mem in (15, 20, 22.5, 80):
+                with self.subTest(mem=mem):
+                    Supervisor(client, mem).maintain()
+                    args = popen.call_args.args[0]
+                    self.assertNotIn("--normalvram", args)
+                    self.assertEqual(
+                        [arg for arg in args if "vram" in arg],
+                        ["--lowvram"] if mem < 20 else [],
+                    )
+
+    @patch.dict(os.environ, {"HF_TOKEN": "unit-test-secret"})
+    def test_exited_child_fails_immediately_with_sanitized_log_tail(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(worker_agent, "COMFY", Path(root) / "ComfyUI"),
+        ):
+            log = Path(root) / "comfy.log"
+            log.write_text(
+                "too old\n"
+                + "line\n" * 28
+                + "https://host.example/private?key=123 unit-test-secret\n\nbad flag\n",
+                encoding="utf-8",
+            )
+            client = ComfyClient()
+            self.addCleanup(client.http.close)
+            supervisor = Supervisor(client, 22.5)
+            supervisor.proc = Mock()
+            supervisor.proc.poll.return_value = 2
+            with patch.object(client, "healthy") as healthy:
+                started = time.monotonic()
+                with self.assertRaisesRegex(
+                    RuntimeError, r"ComfyUI exited early \(code 2\)"
+                ) as error:
+                    client.wait_ready(
+                        threading.Event(), check_proc=supervisor.check_alive
+                    )
+                self.assertLess(time.monotonic() - started, 1)
+                healthy.assert_not_called()
+            tail = str(error.exception).split("\n", 1)[1]
+            self.assertEqual(len(tail.splitlines()), 30)
+            self.assertTrue(tail.endswith("bad flag"))
+            self.assertIn("[URL]", tail)
+            for forbidden in (
+                "too old",
+                "\n\n",
+                "unit-test-secret",
+                "host.example",
+                "key=123",
+            ):
+                self.assertNotIn(forbidden, tail)
+            log.write_text("x" * 3000 + "\nfinal error", encoding="utf-8")
+            with self.assertRaises(RuntimeError) as error:
+                supervisor.check_alive()
+            tail = str(error.exception).split("\n", 1)[1]
+            self.assertLessEqual(len(tail), 1500)
+            self.assertTrue(tail.endswith("final error"))
+
+    def test_preload_prints_and_advertises_installed_only(self):
+        key = "wan22-5b-ti2v"
+        models = Mock(root=Path.cwd())
+        models.installed.return_value = []
+        hub = Mock()
+        agent = Agent(hub, "acc1", {"gpu_name": "L4"}, models, Mock(), Mock(), 0)
+
+        def ensure(preset, turbo, cancel, progress):
+            progress(9, "权重 1/3 · 94 MB/s")
+            models.installed.return_value = [preset]
+
+        def post(path, **body):
+            if path == "register":
+                return {"worker_id": "w"}
+            if path == "heartbeat":
+                return {"cancel_job_ids": []}
+            if path == "claim":
+                agent.stop.set()
+
+        models.ensure.side_effect = ensure
+        hub.post.side_effect = post
+        with patch("builtins.print") as output:
+            agent.run(preload=key)
+        self.assertEqual(
+            [c.args[0] for c in hub.post.call_args_list],
+            ["register", "heartbeat", "claim", "deregister"],
+        )
+        beat = hub.post.call_args_list[1].kwargs
+        self.assertEqual(beat["installed_models"], [key])
+        self.assertEqual(beat["active_model"], "")
+        self.assertRegex(
+            output.call_args_list[1].args[0],
+            r"^\[preload\] \d\d:\d\d:\d\d · 权重 1/3 · 94 MB/s",
+        )
+        self.assertTrue(output.call_args_list[1].kwargs["flush"])
+
     @patch.dict(os.environ)
     @patch.object(Path, "read_text", return_value="MemTotal: 52428800 kB")
     @patch.object(worker_agent.subprocess, "check_output")

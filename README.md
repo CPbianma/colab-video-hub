@@ -84,9 +84,11 @@ CU 费率会随时间、GPU、内存配置和套餐变化。下表是规划假�
    | `ACCOUNT_LABEL` | 每个运行时唯一，例如 `acc1` 到 `acc4` |
    | `HF_TOKEN` | 可选。用于 Hugging Face 权重下载，建议使用只读凭证，未配置时可匿名下载 |
 
-2. 读第 0 格的说明。第 1 格拉取项目与固定版本的 ComfyUI，通过 uv 安装依赖。可配置 `PRELOAD_PRESET` 预下载单个预设、`IDLE_TIMEOUT_MIN`。预热只下载校验，不生成收费测试片。第 2 格在 Notebook 内核中读取 Secrets 并运行 Agent，保持该格运行。无需 Drive 同步。新提交生效前先重启运行时以清除 Python 模块缓存。
+2. 读第 0 格的说明。第 1 格拉取项目与固定版本的 ComfyUI，通过 uv 安装依赖。可配置 `PRELOAD_PRESET` 预下载单个预设、`IDLE_TIMEOUT_MIN`。第 2 格在 Notebook 内核中读取 Secrets 并运行 Agent，保持该格运行。预热只下载并校验权重，带时间戳的 `[preload]` 输出约每 5 秒显示下载量、速度和预计剩余时间，随后显示 SHA-256 校验进度。完成后立即通过心跳更新 `installed_models`，不会把预下载的模型标记为 `active_model`。无需 Drive 同步。新提交生效前先重启运行时以清除 Python 模块缓存。
 3. 可在第 1 格用 `os.environ` 覆盖 `MINIMAX_CLIP_VARIANT=auto|int8|nvfp4` 和 `CU_PER_HOUR`。可选的 `HF_TOKEN` 由第 2 格在 Worker 运行期间写入环境变量，退出时恢复。下载器用 requests 请求头或 aria2c 的标准输入传递凭证。默认不公开 ComfyUI。仅调试时可选 `DEBUG_TUNNEL`，单独使用强制 HTTP/2 的 Quick Tunnel 和本地 Caddy 临时密码，约 30 分钟关闭。临时凭证仅显示在该格，勿分享输出。正常队列完全不需要此选项。
-4. 普通 Linux GPU 主机也可运行。先装好兼容的 GPU PyTorch、ComfyUI 及其 requirements 和 `worker/requirements.txt`，设置上述三个同名环境变量及 `COMFY_DIR`，在仓库根执行 `python -m worker.worker_agent`。小于 20 GiB 显存用 `--lowvram`，其余不传 VRAM 参数（当前 ComfyUI 已移除 `--normalvram`，默认动态 VRAM）。ComfyUI 只监听 `127.0.0.1:8188`，日志位于其父目录的 `comfy.log`。每个运行时只运行一个 Agent 和一份专用 ComfyUI。
+4. 普通 Linux GPU 主机也可运行。先装好兼容的 GPU PyTorch、ComfyUI 及其 requirements 和 `worker/requirements.txt`，设置上述三个同名环境变量及 `COMFY_DIR`，在仓库根执行 `python -m worker.worker_agent`。显存小于 20 GiB 时追加 `--lowvram`。显存达到 20 GiB 的 L4、A100、H100 等使用 ComfyUI 原生默认 DynamicVRAM，不传显存模式参数。ComfyUI 只监听 `127.0.0.1:8188`，日志位于其父目录的 `comfy.log`。等待就绪时，若受管子进程提前退出，Worker 会立即报告退出码及脱敏后的日志尾部（最多 30 个非空行、1,500 字符）。每个运行时只运行一个 Agent 和一份专用 ComfyUI。
+
+工作台的任务进度中，3%–28% 对应权重准备，各文件均分这段进度。新下载文件的前 90% 用于下载，最后 10% 用于校验。已在磁盘上但尚未验证的文件使用完整区间校验。续传速度按采样间隔内的新增字节计算，速度为零时暂不估算剩余时间。
 
 ## 东京部署
 

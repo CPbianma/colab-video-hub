@@ -22,6 +22,38 @@ COMFY = Path(os.getenv("COMFY_DIR", "/content/ComfyUI"))
 RATES = {"t4": 1.8, "l4": 2.2, "a100": 7.5, "h100": 18.5, "other": 0}
 
 
+def _redact(text):
+    text = re.sub(r"https?://\S+", "[URL]", text, flags=re.IGNORECASE)
+    for key in ("HF_TOKEN", "WORKER_TOKEN", "CLIENT_API_TOKEN", "WORKER_AUTH_TOKEN"):
+        if token := os.getenv(key, "").strip():
+            text = text.replace(token, "[REDACTED]")
+    return text
+
+
+def _log_tail():
+    # Read a bounded suffix even if ComfyUI has been running for hours.
+    try:
+        with (COMFY.parent / "comfy.log").open("rb") as log:
+            start = max(0, log.seek(0, os.SEEK_END) - (64 << 10))
+            log.seek(start)
+            data = log.read()
+    except OSError:
+        return "(comfy.log unavailable)"
+    if start:
+        # Avoid returning the suffix of a URL split by the read boundary.
+        data = data.partition(b"\n")[2]
+    lines = [
+        line.strip()
+        for line in data.decode("utf-8", "replace").splitlines()
+        if line.strip()
+    ]
+    return _redact("\n".join(lines[-30:]))[-1500:] or "(no output in comfy.log)"
+
+
+def _preload_progress(_, stage):
+    print(f"[preload] {time.strftime('%H:%M:%S')} · {stage}", flush=True)
+
+
 def hardware():
     line = subprocess.check_output(
         [
@@ -115,6 +147,7 @@ class Supervisor:
             if self.proc is not None and self.proc.poll() is None:
                 return
             if self.client.healthy():
+                self.proc = None  # A separately managed server is already up.
                 return
             env = {
                 k: v
@@ -127,26 +160,32 @@ class Supervisor:
                     "HF_TOKEN",
                 )
             }
-            mode = ["--lowvram"] if self.mem < 20 else []
+            cmd = [
+                sys.executable,
+                "main.py",
+                "--listen",
+                "127.0.0.1",
+                "--port",
+                "8188",
+                "--preview-method",
+                "none",
+            ]
+            if self.mem < 20:
+                cmd.append("--lowvram")
             with (COMFY.parent / "comfy.log").open("ab") as log:
                 self.proc = subprocess.Popen(
-                    [
-                        sys.executable,
-                        "main.py",
-                        "--listen",
-                        "127.0.0.1",
-                        "--port",
-                        "8188",
-                        *mode,
-                        "--preview-method",
-                        "none",
-                    ],
+                    cmd,
                     cwd=COMFY,
                     env=env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                 )
             self.generation += 1
+
+    def check_alive(self):
+        proc = self.proc
+        if proc is not None and (rc := proc.poll()) is not None:
+            raise RuntimeError(f"ComfyUI exited early (code {rc}):\n{_log_tail()}")
 
     def close(self):
         if self.proc is not None and self.proc.poll() is None:
@@ -282,7 +321,7 @@ class Agent:
             key = job["model"]
             self.models.ensure(key, job["turbo"], cancel, progress)
             self.supervisor.maintain()
-            self.comfy.wait_ready(cancel)
+            self.comfy.wait_ready(cancel, check_proc=self.supervisor.check_alive)
             if job.get("upload_id"):
                 progress(30, "传送首帧")
                 with self.hub.request(
@@ -311,10 +350,12 @@ class Agent:
                 507,
             )
             # Never forward a signed CDN URL or credentials in an exception.
-            reason = re.sub(r"https?://\S+", "[URL]", str(exc))
-            if hf_token := os.getenv("HF_TOKEN", "").strip():
-                reason = reason.replace(hf_token, "[REDACTED]")
-            reason = (type(exc).__name__ + ": " + reason)[:480]
+            reason = _redact(f"{type(exc).__name__}: {exc}")
+            if reason.startswith("RuntimeError: ComfyUI exited early"):
+                print(reason, flush=True)
+            # Keep the exception type and the last line of a traceback in the Hub.
+            if len(reason) > 480:
+                reason = reason[:80] + "\n…\n" + reason[-397:]
             try:
                 self.hub.post(
                     prefix + "fail", error=reason, retryable=retryable, **auth
@@ -329,7 +370,7 @@ class Agent:
 
     def run(self, preload=""):
         self.supervisor.maintain()
-        self.comfy.wait_ready(self.stop)
+        self.comfy.wait_ready(self.stop, check_proc=self.supervisor.check_alive)
         self.worker_id = self.hub.post("register", **self.info())["worker_id"]
         print(f"{self.label} online · {self.machine['gpu_name']}", flush=True)
         monitor = threading.Thread(target=self.monitor, daemon=True)
@@ -338,10 +379,9 @@ class Agent:
             if preload:
                 if preload not in CATALOG:
                     raise ValueError("Invalid PRELOAD_PRESET")
-                self.models.ensure(
-                    preload, True, self.stop, lambda _, s: print(s, flush=True)
-                )
+                self.models.ensure(preload, True, self.stop, _preload_progress)
                 self.heartbeat()
+                _preload_progress(28, f"{preload} 权重已就绪")
             while not self.stop.is_set():
                 try:
                     job = self.hub.post("claim", worker_id=self.worker_id)
